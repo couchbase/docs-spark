@@ -124,3 +124,24 @@ airlinesFromView = spark.sql("SELECT * FROM airlinesView")
  .option("partitionCount", "100")
  .load())
 # end::partitioning[]
+
+# tag::partitioning-string[]
+(spark.read
+ .format("couchbase.query")
+ .option("partitionColumn", "__META_ID")
+ .option("partitionColumnType", "string")
+ .option("partitionLowerBound", "order::0000000")
+ .option("partitionUpperBound", "order::9999999")
+ .option("partitionCount", "100")
+ .load())
+# end::partitioning-string[]
+
+# tag::partitioning-date[]
+(spark.read
+ .format("couchbase.query")
+ .option("partitionColumn", "STR_TO_MILLIS(createdAt)")
+ .option("partitionLowerBound", "1735689600000")  # 2025-01-01
+ .option("partitionUpperBound", "1767225600000")  # 2026-01-01
+ .option("partitionCount", "100")
+ .load())
+# end::partitioning-date[]
