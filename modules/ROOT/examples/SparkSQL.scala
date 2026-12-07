@@ -121,6 +121,31 @@ object SparkSQL {
     }
 
     {
+      // tag::partitioning-string[]
+      spark.read
+        .format("couchbase.query")
+        .option(QueryOptions.PartitionColumn, "__META_ID")
+        .option(QueryOptions.PartitionColumnType, QueryOptions.PartitionColumnTypeString)
+        .option(QueryOptions.PartitionLowerBound, "order::0000000")
+        .option(QueryOptions.PartitionUpperBound, "order::9999999")
+        .option(QueryOptions.PartitionCount, "100")
+        .load()
+      // end::partitioning-string[]
+    }
+
+    {
+      // tag::partitioning-date[]
+      spark.read
+        .format("couchbase.query")
+        .option(QueryOptions.PartitionColumn, "STR_TO_MILLIS(createdAt)")
+        .option(QueryOptions.PartitionLowerBound, "1735689600000") // 2025-01-01
+        .option(QueryOptions.PartitionUpperBound, "1767225600000") // 2026-01-01
+        .option(QueryOptions.PartitionCount, "100")
+        .load()
+      // end::partitioning-date[]
+    }
+
+    {
       // tag::manualschema[]
       val airlines = spark.read
         .format("couchbase.query")

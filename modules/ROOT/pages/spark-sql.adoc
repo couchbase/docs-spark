@@ -259,20 +259,101 @@ include::example$DataFrames.py[tag=partitioning,indent=0]
 
 This will result in 100 partitions with {sqlpp} statements along the lines of
 ```
-SELECT [...] WHERE [...] AND id < 1000
+SELECT [...] WHERE [...] AND (id < 1000 OR id IS NULL)
 SELECT [...] WHERE [...] AND (id >= 1000 AND id < 2000)
 SELECT [...] WHERE [...] AND (id >= 2000 AND id < 3000)
 ...
-SELECT [...] WHERE [...] AND id >= 99000
+SELECT [...] WHERE [...] AND (id >= 99000)
 ```
 
 If any of the four partitioning options is provided, then all must be.
 
-The chosen partitionColumn must support the SQL comparison operators "<" and ">=".
-Any results where partitionColumn is null or otherwise not matched by those operators, will not be included.
-
 `PartitionLowerBound` and `PartitionUpperBound` do not bound or limit the results, they simply choose how many results are in each partition.
 Note that the first and last queries in the example above use `<` and `>=` to include all results.
+
+The chosen partitionColumn must support the SQL comparison operators "<" and ">=".
+{sqlpp} orders values of different types as: false, true, numbers, strings, arrays, objects.
+So any values of a different type to the bounds will be placed into the first or last partition.
+
+Results where partitionColumn is null are placed into the first partition.
+Results where it is missing (the document does not have the field) will not be included.
+This is so that the first partition can still use a standard index on partitionColumn, as such indexes do not store documents that lack the field.
+
+NOTE: Before 4.0.4, results where partitionColumn is null were not included either.
+
+partitionColumn is inserted into the {sqlpp} verbatim, so it can be any {sqlpp} expression.
+As it is not escaped, it must not be built from untrusted input.
+
+[#_partitioning_on_strings_and_document_ids]
+=== Partitioning on strings and document IDs
+
+From 4.0.4, setting `partitionColumnType` to `string` allows partitioning on string fields, and on document IDs.
+To partition on document IDs, use the ID field name (by default `__META_ID`) as partitionColumn, and the connector will use `META().id`.
+
+In this example, the orders have IDs from `order::0000000` to `order::9999999`:
+
+[{tabs}]
+====
+Scala::
++
+[source,scala]
+----
+include::example$SparkSQL.scala[tag=partitioning-string,indent=0]
+----
+PySpark::
++
+[source,python]
+----
+include::example$DataFrames.py[tag=partitioning-string,indent=0]
+----
+====
+
+This will result in 100 partitions with {sqlpp} statements along the lines of
+```
+SELECT [...] WHERE [...] AND (META().id < "order::0099999" OR META().id IS NULL)
+SELECT [...] WHERE [...] AND (META().id >= "order::0099999" AND META().id < "order::0199999")
+...
+SELECT [...] WHERE [...] AND (META().id >= "order::9899999")
+```
+
+The split points are spread evenly between the bounds, using the range of characters that appear in the bounds after their common prefix (here, the digits `0` to `9`).
+Strings are compared by Unicode code point, as {sqlpp} does.
+
+Every result is included exactly once, however the split points fall.
+But the partitions will only be evenly sized if the values are spread evenly over those characters, as with zero-padded numbers or hex UUIDs.
+Some things that can give uneven partitions:
+
+* Numbers that are not zero-padded, such as `order::7` and `order::1234`, as these sort by their first digit rather than by value.
+* Bounds that are only a prefix, such as `order::` to `order::~`, as these give no indication of which characters follow, so a wide range is assumed.
+
+[#_partitioning_on_dates]
+=== Partitioning on dates
+
+{sqlpp} has no date type, so dates are usually stored as strings, such as ISO-8601 `"2026-12-07T09:00:00Z"`.
+These can be partitioned on by converting them to epoch milliseconds with `STR_TO_MILLIS`, and providing the bounds in milliseconds:
+
+[{tabs}]
+====
+Scala::
++
+[source,scala]
+----
+include::example$SparkSQL.scala[tag=partitioning-date,indent=0]
+----
+PySpark::
++
+[source,python]
+----
+include::example$DataFrames.py[tag=partitioning-date,indent=0]
+----
+====
+
+Without an index on that same expression, every partition will scan the whole collection, so create one:
+```
+CREATE INDEX idx_orders_created ON orders(STR_TO_MILLIS(createdAt))
+```
+
+Values that `STR_TO_MILLIS` cannot parse become null, and so are placed into the first partition.
 
 === Partitioning performance tips
 When using query partitioning, users are often interested in obtaining the highest throughput possible.
@@ -537,7 +618,7 @@ The available options for query DataFrame and Dataset operations:
 
 | "filter"
 | QueryOptions.Filter
-| A SQL++ expression that will be interjected directly into the generated SQL++, e.g. `type = 'airport'`.
+| A SQL++ expression that will be interjected directly into the generated SQL++, e.g. `type = 'airport'`.  It is not escaped, so must not be built from untrusted input.
 | None
 
 | "partitionColumn"
@@ -550,6 +631,11 @@ QueryOptions.PartitionUpperBound
 QueryOptions.PartitionCount
 | Control how xref:_dataframe_partitioning[manual DataFrame partitioning] is performed.
 | None
+
+| "partitionColumnType"
+| QueryOptions.PartitionColumnType
+| The type of "partitionLowerBound" and "partitionUpperBound": "long" / QueryOptions.PartitionColumnTypeLong or "string" / QueryOptions.PartitionColumnTypeString.  See xref:_partitioning_on_strings_and_document_ids[partitioning on strings and document IDs].  Available from 4.0.4.
+| "long"
 
 | "scanConsistency"
 | QueryOptions.ScanConsistency
@@ -608,7 +694,7 @@ The available options for Enterprise Analytics DataFrame and Dataset operations:
 
 | "filter"
 | EnterpriseAnalyticsOptions.Filter
-| A SQL++ expression that will be interjected directly into the generated SQL++, e.g. `type = 'airport'`.
+| A SQL++ expression that will be interjected directly into the generated SQL++, e.g. `type = 'airport'`.  It is not escaped, so must not be built from untrusted input.
 | None
 
 | "scanConsistency"
@@ -734,7 +820,7 @@ The available options for Capella Columnar DataFrame and Dataset operations:
 
 | "filter"
 | ColumnarOptions.Filter
-| A SQL++ expression that will be interjected directly into the generated SQL++, e.g. `type = 'airport'`.
+| A SQL++ expression that will be interjected directly into the generated SQL++, e.g. `type = 'airport'`.  It is not escaped, so must not be built from untrusted input.
 | None
 
 | "scanConsistency"
